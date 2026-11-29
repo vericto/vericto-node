@@ -42,7 +42,10 @@ jobs:
             const claDocumentSha256 = "2e68144074fba8c31aeece81011217388467589a9f133aa2271cb76852931f7a";
             // Exact logins, no wildcards. Maintainer contributions are covered by
             // the copyright assignment to Vericto S.A.S., not by the CLA.
-            const exemptAccounts = new Set(["vericto", "donkan168"]);
+            // `vericto` was renamed to `vericto-admin` when the organization took that
+            // name; both are listed because commits authored before the rename still
+            // carry the old login, and an exact-match list does not follow a rename.
+            const exemptAccounts = new Set(["vericto", "vericto-admin", "donkan168"]);
             const allowedBots = new Set(["vericto-bot[bot]", "dependabot[bot]", "github-actions[bot]"]);
 
             if (!number) {
