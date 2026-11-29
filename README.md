@@ -31,7 +31,7 @@ in a local `vericto serve` process instead (the Vericto CLI, installed separatel
   variant.
 
 Python (snowflake-connector-python, sqlite3, SQLAlchemy, LangChain, LlamaIndex,
-dbt and Airflow) lives in [vericto-python](https://github.com/vericto/vericto-python).
+dbt and Airflow) lives in [vericto-python](https://github.com/vericto/python-sdk).
 
 ## Contents
 

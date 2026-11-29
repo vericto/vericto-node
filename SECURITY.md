@@ -40,7 +40,7 @@ High-priority issues for this package include:
   release workflow (every release carries npm provenance).
 
 Issues in the SQL evaluation itself belong to
-[vericto-engine](https://github.com/vericto/vericto-engine/security).
+[vericto-engine](https://github.com/vericto/engine/security).
 
 ## Disclosure process
 

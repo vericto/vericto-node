@@ -29,10 +29,10 @@ statement. Contributions that fit here:
 Contributions that belong elsewhere:
 
 - A statement that got the wrong verdict, a new rule, SQL parsing →
-  [vericto-engine](https://github.com/vericto/vericto-engine).
-- The Python SDK → [vericto-python](https://github.com/vericto/vericto-python).
+  [vericto-engine](https://github.com/vericto/engine).
+- The Python SDK → [vericto-python](https://github.com/vericto/python-sdk).
 - The `vericto` command line tool →
-  [vericto-cli](https://github.com/vericto/vericto-cli).
+  [vericto-cli](https://github.com/vericto/cli).
 
 ## Getting started
 
