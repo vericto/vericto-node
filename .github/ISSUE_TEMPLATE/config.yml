@@ -1,10 +1,10 @@
 blank_issues_enabled: true
 contact_links:
   - name: Propose a rule or report a wrong verdict for a SQL statement
-    url: https://github.com/vericto/vericto-engine/issues/new/choose
+    url: https://github.com/vericto/engine/issues/new/choose
     about: Rules and SQL parsing live in vericto-engine; the SDK asks the Vericto API for each verdict.
   - name: Report a problem with the Python SDK
-    url: https://github.com/vericto/vericto-python/issues/new/choose
+    url: https://github.com/vericto/python-sdk/issues/new/choose
     about: The vericto package on PyPI lives in vericto-python.
   - name: Report a security vulnerability
     url: https://github.com/vericto/vericto-node/security/policy
