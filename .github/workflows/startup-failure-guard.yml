@@ -1,0 +1,66 @@
+# Fails when a workflow run in this repository could not start.
+#
+# Why this exists: on 2026-12-02 GitHub began blocking `pull_request_target` by
+# default in public repositories. The CLA workflow stopped starting —
+# `startup_failure`, no jobs, no logs, no reason exposed by the API — and because
+# a required check that never reports leaves a pull request waiting rather than
+# failing, every public repository sat blocked for days before anyone traced it.
+# The organisation now has an Actions event policy that allows the triggers in
+# use, which makes that policy a second source of truth: a workflow that adopts
+# a new trigger, or a policy that is narrowed later, blocks runs again in exactly
+# the same silence.
+#
+# This watches for the symptom rather than the cause, deliberately. A
+# `startup_failure` is what every one of those cases looks like from the outside,
+# whatever produced it, and `actions: read` is enough to see it — reading the
+# policy itself needs organisation administration rights, which a workflow token
+# cannot be granted, so that version would have needed a stored credential and
+# would still only have caught one of the causes.
+name: Startup failure guard
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  guard:
+    name: Startup failure guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: No workflow run failed to start in the last day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          echo "Looking at runs created since $since"
+
+          # `created` filtering is server-side, so a quiet repository costs one
+          # request and a busy one does not need paging to find the newest.
+          runs=$(gh api "repos/$REPO/actions/runs?created=>$since&per_page=100" \
+            --jq '[.workflow_runs[]? | select(.conclusion == "startup_failure")
+                   | {name, event, created_at, url: .html_url}]')
+
+          count=$(printf '%s' "$runs" | jq 'length')
+          if [ "$count" -eq 0 ]; then
+            echo "No run failed to start."
+            exit 0
+          fi
+
+          printf '%s' "$runs" | jq -r '.[] | "  \(.created_at)  \(.name)  (\(.event))  \(.url)"'
+
+          # The message names the most likely cause, because the symptom alone
+          # sent us looking in the wrong places for three days.
+          {
+            echo "::error title=A workflow failed to start::$count run(s) ended in startup_failure in the last day, listed in the log."
+            echo "::error title=Where to look first::A run that never starts usually means its trigger is not allowed by the organisation's Actions event policy (GitHub blocks pull_request_target by default in public repositories since 2026-12-02). Check the policy at https://github.com/organizations/${GITHUB_REPOSITORY_OWNER}/settings/actions, and that every trigger the workflows use is listed."
+          } >&2
+          exit 1
