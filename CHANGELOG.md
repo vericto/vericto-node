@@ -6,6 +6,41 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`.github/workflows/startup-failure-guard.yml`**: a daily scheduled job
+  (`actions: read`) that fails when a workflow run in this repository ended in
+  `startup_failure`. GitHub began blocking `pull_request_target` by default in
+  public repositories on 2026-12-02; the CLA workflow stopped starting with no
+  jobs, no logs and no reason exposed by the API, and because a required check
+  that never reports leaves a pull request waiting rather than failing, the
+  repository sat blocked for days before anyone traced it. The guard watches the
+  symptom, so a narrowed Actions event policy or a newly adopted trigger is
+  caught the same way, whatever the cause.
+
+### Fixed
+
+- **CLA `recheck` could not clear a CLA check that never ran.** The verdict
+  normally reaches a branch rule as this job's own check run, which attaches to
+  the head commit only when `pull_request_target` triggered it. Once that trigger
+  started failing at startup, `recheck` matched the `failure` conclusion alone, so
+  a `startup_failure` run was never re-run and the job reported success while
+  publishing no state at all — the required CLA check stayed empty and the pull
+  request waited forever. The `issue_comment` path now publishes the `CLA` commit
+  status itself (`statuses: write`) whatever stopped the other trigger, and
+  re-runs any conclusion a re-run could clear (`failure`, `startup_failure`,
+  `cancelled`, `timed_out`), without making the verdict depend on that re-run
+  succeeding.
+
+### Documentation
+
+- **README: stale cross-reference.** The fail-mode section said the contract is
+  shared with vericto-python 0.5.0; the released Python SDK is 0.9.0 and still
+  documents the same contract, so the reference named a version four releases old.
+- **SECURITY.md**: the **Supply chain** entry was separated from the rest of the
+  scope list by a blank line, which rendered it as a loose item apart from the
+  three above it.
+
 ## [0.6.0] - 2026-11-15
 
 Offline mode: check SQL with no account, no API key and no network, through the same

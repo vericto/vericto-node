@@ -318,7 +318,7 @@ workspace's monthly query quota.
 When Vericto cannot answer (network error, timeout, HTTP 5xx, a response that is not
 JSON or has no decision, rate limit after retries, or the monthly quota
 `QUOTA_EXCEEDED`), `check()`, `enforce()` and every wrapper follow the same contract,
-shared with vericto-python 0.5.0:
+shared with vericto-python 0.9.0:
 
 - `failMode: 'closed'` (default): reject with `VerictoUnavailableError`; the
   statement does not run.

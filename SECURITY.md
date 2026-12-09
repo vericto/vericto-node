@@ -35,7 +35,6 @@ High-priority issues for this package include:
   did not evaluate, or blocked, outside an explicit `failMode: 'open'`; or a masked
   statement that runs the original SQL instead of `rewrittenQuery`.
 - **Data leakage to Vericto**: bind values sent to the API.
-
 - **Supply chain**: a published package that was not built by this repository's
   release workflow (every release carries npm provenance).
 

@@ -25,6 +25,8 @@ jobs:
       contents: write
       issues: write
       pull-requests: write
+      # createCommitStatus, for the verdict the `recheck` path now publishes itself.
+      statuses: write
     steps:
       - name: Validate authorship and CLA signatures
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -162,17 +164,49 @@ jobs:
               await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
             }
 
+            // The verdict normally reaches a branch rule as this job's own check run, and
+            // that attaches to the head commit only when pull_request_target triggered it.
+            // A run that never starts therefore leaves the required CLA check with no state
+            // at all and the pull request waits forever. On 2026-12-04 pull_request_target
+            // began failing at startup across the public repositories, and `recheck` could
+            // not clear it: the re-run below matched only "failure", a startup_failure is a
+            // different conclusion, so nothing was re-run and this job reported success
+            // while publishing no state. `recheck` now states the verdict itself, whatever
+            // stopped the other trigger.
+            const statusFor = async (state, description) => {
+              if (context.eventName !== "issue_comment") return;
+              await github.rest.repos.createCommitStatus({
+                owner, repo, sha: pull.head.sha, state, context: "CLA",
+                description: description.slice(0, 140),
+                target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+              });
+            };
+
             if (unsigned.length) {
-              core.setFailed(`Unsigned CLA authors: ${unsigned.map(author => author.name).join(", ")}`);
+              const names = unsigned.map(author => author.name).join(", ");
+              await statusFor("failure", `Unsigned CLA authors: ${names}`);
+              core.setFailed(`Unsigned CLA authors: ${names}`);
               return;
             }
 
+            await statusFor("success", "All contributors have signed the CLA");
+
             if (context.eventName === "issue_comment") {
+              // Any conclusion a re-run could clear, not only "failure": cancelled, timed
+              // out or never started is exactly what `recheck` is for.
+              const retryable = ["failure", "startup_failure", "cancelled", "timed_out"];
               const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
                 owner, repo, workflow_id: "cla.yml", event: "pull_request_target", per_page: 100,
               });
-              const failed = runs.find(run => run.head_sha === pull.head.sha && run.conclusion === "failure");
-              if (failed) {
-                await github.rest.actions.reRunWorkflow({ owner, repo, run_id: failed.id });
+              const stalled = runs.find(run =>
+                run.head_sha === pull.head.sha && retryable.includes(run.conclusion));
+              if (stalled) {
+                // A startup_failure usually repeats, so the status above deliberately does
+                // not depend on this succeeding.
+                try {
+                  await github.rest.actions.reRunWorkflow({ owner, repo, run_id: stalled.id });
+                } catch (error) {
+                  core.info(`Could not re-run ${stalled.id}: ${error.message}`);
+                }
               }
             }
