@@ -18,6 +18,17 @@ All notable changes to this package are documented here. The format follows
   symptom, so a narrowed Actions event policy or a newly adopted trigger is
   caught the same way, whatever the cause.
 
+### Changed
+
+- **Package keyword `firewall` removed.** Vericto's category is "database
+  guardrails for AI agents"; the README and the package `description` have said
+  so since 0.4.1, but `keywords` still carried `firewall`, so npm search and
+  every registry mirror kept presenting the package under the one framing the
+  copy deliberately dropped. The remaining keywords (`guardrails`,
+  `database-guardrails`, `ai-guardrails`, `security`, `sql`) are unchanged.
+  Keywords are discovery metadata only: no export, type or runtime behaviour
+  changes, and nothing a consumer imports or pins is affected.
+
 ### Fixed
 
 - **CLA `recheck` could not clear a CLA check that never ran.** The verdict
@@ -40,6 +51,12 @@ All notable changes to this package are documented here. The format follows
 - **SECURITY.md**: the **Supply chain** entry was separated from the rest of the
   scope list by a blank line, which rendered it as a loose item apart from the
   three above it.
+- **CHANGELOG 0.4.1**: the entry that replaced "deterministic SQL firewall" with
+  the category line closed by asserting that "SQL firewall" remained the name of
+  the blocking feature. It is not: the feature is the guardrail that blocks a
+  statement, and nothing in the package, the API or the docs has carried that
+  name since. The sentence is dropped; the quotation of the phrasing 0.4.1
+  replaced is kept, because the entry needs it to read.
 
 ## [0.6.0] - 2026-11-15
 
@@ -188,8 +205,7 @@ Documentation and package metadata release. No behavior change.
 - README and package description now use Vericto's category line, "database
   guardrails for AI agents" ("guardrails de base de datos para agentes de IA" in
   the Spanish section), instead of "deterministic SQL firewall". Determinism is
-  stated as the proof: same statement, same rules, same verdict. "SQL firewall"
-  remains the name of the blocking feature.
+  stated as the proof: same statement, same rules, same verdict.
 - Package keywords: added `guardrails`, `database-guardrails` and
   `ai-guardrails`; existing keywords are kept.
 
