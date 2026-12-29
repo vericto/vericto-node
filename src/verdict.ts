@@ -26,6 +26,96 @@ export interface Finding {
   readonly suggestedFix?: string;
 }
 
+/**
+ * A person has been asked about this exact statement.
+ *
+ * Present on a block when an approval policy in the workspace covers every rule the
+ * statement broke. It does **not** mean the statement may run: it means somebody was
+ * asked, and the answer arrives out of band.
+ */
+export interface Approval {
+  /** The request, to look it up or wait on it. */
+  readonly approvalId: string;
+  /**
+   * `observe` while the workspace only collects evidence — the statement stays blocked
+   * even once approved — or `enforce` once an approval can release one.
+   */
+  readonly policyMode: string;
+  /**
+   * False when this statement was already pending, i.e. this is a retry. The request is
+   * per statement, so a retry joins the one already open rather than opening a second.
+   */
+  readonly created: boolean;
+}
+
+/**
+ * Where an approval request stands (`GET /api/v1/approvals/<id>/status`).
+ *
+ * Carries no statement text: an approval id is not a way to read SQL back out of
+ * Vericto.
+ */
+export interface ApprovalStatus {
+  readonly approvalId: string;
+  /** `pending`, `approved`, `denied`, `expired`, `cancelled` or `consumed`. */
+  readonly status: string;
+  /**
+   * The **only** field that answers "may the statement run now". Approved is not
+   * enough: the grant has to be unspent, and in observe mode there is no grant at all.
+   */
+  readonly runnable: boolean;
+  /** The row count a person approved, when they bounded it. */
+  readonly approvedRows?: number;
+  /** How to read `approvedRows`: `exact`, `at_most` or `estimate`. */
+  readonly approvedBound?: string;
+  /** When the request stops being decidable (ISO 8601). */
+  readonly expiresAt?: string;
+  /** When an approval stops being spendable (ISO 8601). */
+  readonly grantExpiresAt?: string;
+  /** How many retries the grant still allows. */
+  readonly attemptsLeft: number;
+  /** The response body, for fields this version does not model yet. */
+  readonly raw: Readonly<Record<string, unknown>>;
+}
+
+/** True while nobody has decided yet. */
+export function isPending(status: ApprovalStatus): boolean {
+  return status.status === 'pending';
+}
+
+/**
+ * True when a person approved it. Not the same as {@link ApprovalStatus.runnable}: in
+ * observe mode an approved request still leaves the statement blocked.
+ */
+export function isApproved(status: ApprovalStatus): boolean {
+  return status.status === 'approved';
+}
+
+/**
+ * Read an approval status body, or `undefined` when it carries no status.
+ *
+ * `undefined` rather than a guess: a body this SDK cannot read must not be reported as
+ * a decision, and least of all as an approval.
+ */
+export function approvalStatusFromResponse(
+  body: Record<string, unknown>,
+  approvalId: string,
+): ApprovalStatus | undefined {
+  const status = optStr(body.status);
+  if (!status) return undefined;
+  return {
+    approvalId: optStr(body.approval_id) ?? approvalId,
+    status,
+    // Read strictly: anything but a literal `true` is not permission.
+    runnable: body.runnable === true,
+    approvedRows: typeof body.approved_rows === 'number' ? body.approved_rows : undefined,
+    approvedBound: optStr(body.approved_bound),
+    expiresAt: optStr(body.expires_at),
+    grantExpiresAt: optStr(body.grant_expires_at),
+    attemptsLeft: typeof body.attempts_left === 'number' ? body.attempts_left : 0,
+    raw: body,
+  };
+}
+
 /** Vericto's answer for one statement. */
 export interface Verdict {
   /** What Vericto decided; see {@link Decision}. */
@@ -68,6 +158,11 @@ export interface Verdict {
   readonly mode?: VerdictMode;
   /** The engine that evaluated the statement, offline (e.g. `5.0.0`). */
   readonly engineVersion?: string;
+  /**
+   * Set when a person was asked about this exact statement; see {@link Approval}. Only
+   * ever on a block, and never permission to run.
+   */
+  readonly approval?: Approval;
   /** The response body, for fields this version does not model yet. */
   readonly raw: Readonly<Record<string, unknown>>;
 }
@@ -75,6 +170,17 @@ export interface Verdict {
 /** The statement the driver must run: the masked rewrite when there is one. */
 export function sqlToExecute(verdict: Verdict): string {
   return verdict.rewrittenQuery ?? verdict.sql;
+}
+
+/**
+ * True when the statement is blocked **and** a person has been asked about it.
+ *
+ * Never permission to run: a blocked statement stays blocked whatever this says. What
+ * it changes is what to do next — wait for the decision, not rephrase the statement,
+ * because a rephrased statement is a different statement and no approval covers it.
+ */
+export function isAwaitingApproval(verdict: Verdict): boolean {
+  return verdict.approval !== undefined;
 }
 
 /** True when the statement must run as {@link Verdict.rewrittenQuery} (Sensitive Column Protection). */
@@ -115,7 +221,31 @@ export function verdictFromResponse(body: Record<string, unknown>, sql: string, 
     cached: false,
     mode: body.mode === 'offline' ? 'offline' : 'online',
     engineVersion: optStr(body.engine_version),
+    // Only read on a block: an `approval` on anything else would be the server
+    // contradicting itself, and the safe reading of a contradiction is to drop the part
+    // that sounds like permission.
+    approval: decision === 'BLOCKED' ? approvalOf(body) : undefined,
     raw: body,
+  };
+}
+
+/**
+ * The `approval` object of a 403, when the server sent a usable one.
+ *
+ * An approval without an id is dropped rather than half-built: every use of it — the
+ * message, the wait, the audit trail — needs the id, and `undefined` already reads
+ * correctly as "nobody was asked".
+ */
+function approvalOf(body: Record<string, unknown>): Approval | undefined {
+  const raw = body.approval;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const fields = raw as Record<string, unknown>;
+  const approvalId = optStr(fields.approval_id);
+  if (!approvalId) return undefined;
+  return {
+    approvalId,
+    policyMode: optStr(fields.policy_mode) ?? 'observe',
+    created: fields.created === true,
   };
 }
 

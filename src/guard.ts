@@ -4,16 +4,28 @@
 import { normalizeDialect } from './dialects.js';
 import { defaultEnv, readEnv } from './env.js';
 import {
+  VerictoApprovalRequiredError,
   VerictoBlockedError,
   VerictoConfigError,
   VerictoUnavailableError,
   VerictoUnsupportedDialectError,
 } from './errors.js';
-import type { Evaluator } from './evaluator.js';
+import {
+  isApprovalAware,
+  type ApprovalAware,
+  type Evaluator,
+  type WaitForApprovalOptions,
+} from './evaluator.js';
 import { OfflineEvaluator, type OfflineProfile } from './offline.js';
 import { policyFields, type EvaluationOptions, type PolicyFields } from './policy-context.js';
 import { RuntimeApiEvaluator, type RuntimeApiOptions } from './runtime-api.js';
-import { isMasked, sqlToExecute, unevaluatedVerdict, type Verdict } from './verdict.js';
+import {
+  isMasked,
+  sqlToExecute,
+  unevaluatedVerdict,
+  type ApprovalStatus,
+  type Verdict,
+} from './verdict.js';
 
 export type FailMode = 'closed' | 'open';
 
@@ -221,7 +233,8 @@ export class Vericto {
 
   /**
    * Evaluate `sql` and apply the decision: reject with `VerictoBlockedError` on
-   * `BLOCKED`; log `FLAGGED`/`MONITORED`/allowed `PARSE_ERROR`; apply the fail mode
+   * `BLOCKED` — `VerictoApprovalRequiredError`, its subclass, when a person was asked
+   * to approve it; log `FLAGGED`/`MONITORED`/allowed `PARSE_ERROR`; apply the fail mode
    * when Vericto cannot answer. Run `sqlToExecute(verdict)` (the masked rewrite, if any).
    * `options` (`context`, `endUser`) are sent as in `check`.
    */
@@ -247,8 +260,56 @@ export class Vericto {
     }
     this.#notify(verdict);
     this.#log(verdict);
-    if (verdict.decision === 'BLOCKED') throw new VerictoBlockedError(verdict, sql);
+    if (verdict.decision === 'BLOCKED') {
+      // The subclass only when a person was asked, so an `instanceof VerictoBlockedError`
+      // written before approvals existed matches both and stays correct.
+      throw verdict.approval
+        ? new VerictoApprovalRequiredError(verdict, sql)
+        : new VerictoBlockedError(verdict, sql);
+    }
     return verdict;
+  }
+
+  /**
+   * Where an approval request stands. Delegates to the evaluator.
+   *
+   * Rejects with `VerictoConfigError` in offline mode: the local engine evaluates
+   * rules, it does not hold a workspace's approval requests.
+   */
+  async approvalStatus(approvalId: string): Promise<ApprovalStatus> {
+    return this.#approvals().approvalStatus(approvalId);
+  }
+
+  /**
+   * Wait until a person decides, the request expires, or the timeout runs out.
+   *
+   * ```ts
+   * try {
+   *   verdict = await guard.enforce(sql, 'postgres');
+   * } catch (err) {
+   *   if (!(err instanceof VerictoApprovalRequiredError)) throw err;
+   *   const status = await guard.waitForApproval(err.approvalId);
+   *   if (!status.runnable) throw err;
+   *   verdict = await guard.enforce(sql, 'postgres'); // the same bytes, never rephrased
+   * }
+   * ```
+   */
+  async waitForApproval(approvalId: string, options?: WaitForApprovalOptions): Promise<ApprovalStatus> {
+    return this.#approvals().waitForApproval(approvalId, options);
+  }
+
+  /** The evaluator, if it can answer about approvals at all. */
+  #approvals(): ApprovalAware {
+    if (!isApprovalAware(this.evaluator)) {
+      throw new VerictoConfigError(
+        'This evaluator does not know about approval requests' +
+          (this.offline
+            ? ': offline mode runs the local engine, which evaluates rules but holds no ' +
+              'workspace approvals. Use the Runtime API to wait on one.'
+            : '. Approvals are answered by the Vericto Runtime API.'),
+      );
+    }
+    return this.evaluator;
   }
 
   /** `enforce`, resolving the SQL text to execute. */

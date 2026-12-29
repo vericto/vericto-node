@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EvaluationOptions } from './policy-context.js';
-import type { Verdict } from './verdict.js';
+import type { ApprovalStatus, Verdict } from './verdict.js';
 
 /**
  * Turns `(sql, dialect)` into a verdict.
@@ -28,4 +28,33 @@ export interface Evaluator {
   readonly apiUrl?: string;
   /** Release what the evaluator holds (the offline child process). Called by `Vericto.close()`. */
   close?(): Promise<void>;
+}
+
+/**
+ * An evaluator that can also answer about approval requests.
+ *
+ * Separate from {@link Evaluator} because evaluating and waiting on a person are
+ * different capabilities: the offline engine does the first and cannot do the second,
+ * and a guard holding one must say so rather than fail on a missing method.
+ */
+export interface ApprovalAware {
+  /** Where the request stands. See `RuntimeApiEvaluator.approvalStatus`. */
+  approvalStatus(approvalId: string): Promise<ApprovalStatus>;
+  /** Resolves once a person decides. See `RuntimeApiEvaluator.waitForApproval`. */
+  waitForApproval(approvalId: string, options?: WaitForApprovalOptions): Promise<ApprovalStatus>;
+}
+
+/** How long to wait on an approval, and how often to ask. */
+export interface WaitForApprovalOptions {
+  /** Give up after this many milliseconds. Default 300000 (5 minutes). */
+  timeoutMs?: number;
+  /** Milliseconds between polls. Default 5000. */
+  pollIntervalMs?: number;
+}
+
+/** Whether an evaluator can answer about approvals at all. */
+export function isApprovalAware(evaluator: unknown): evaluator is ApprovalAware {
+  if (evaluator === null || typeof evaluator !== 'object') return false;
+  const candidate = evaluator as Partial<ApprovalAware>;
+  return typeof candidate.approvalStatus === 'function' && typeof candidate.waitForApproval === 'function';
 }

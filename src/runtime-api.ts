@@ -8,9 +8,9 @@ import {
   VerictoUnavailableError,
   VerictoUnsupportedDialectError,
 } from './errors.js';
-import type { Evaluator } from './evaluator.js';
+import type { ApprovalAware, Evaluator, WaitForApprovalOptions } from './evaluator.js';
 import { policyFields, type EvaluationOptions } from './policy-context.js';
-import { verdictFromResponse, type Verdict } from './verdict.js';
+import { approvalStatusFromResponse, isPending, verdictFromResponse, type ApprovalStatus, type Verdict } from './verdict.js';
 import { VERSION } from './version.js';
 
 /** The Vericto API used when neither `apiUrl` nor `VERICTO_API_URL` is set. */
@@ -19,6 +19,8 @@ export const DEFAULT_API_URL = 'https://api.vericto.com';
 export const EVALUATE_PATH = '/api/v1/proxy/query';
 /** Where the server lists the dialects it evaluates. */
 export const CONFIG_PATH = '/api/v1/meta/config';
+/** Where an approval request's state is read. */
+export const APPROVALS_PATH = '/api/v1/approvals';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RETRYABLE = new Set([500, 502, 503, 504]);
@@ -58,7 +60,7 @@ export interface RuntimeApiOptions {
  * for localhost alone), and never appears in messages or `toString()`. To trust an
  * extra CA, use Node's `NODE_EXTRA_CA_CERTS`.
  */
-export class RuntimeApiEvaluator implements Evaluator {
+export class RuntimeApiEvaluator implements Evaluator, ApprovalAware {
   /** The API base URL, without a trailing slash. */
   readonly apiUrl: string;
   /** The registered database (lower-case UUID) every evaluation names. */
@@ -208,6 +210,114 @@ export class RuntimeApiEvaluator implements Evaluator {
     throw new VerictoUnavailableError(
       `Vericto did not return a verdict after ${this.maxRetries + 1} attempt(s): ${lastError}.`,
     );
+  }
+
+  /**
+   * Where an approval request stands (`GET /api/v1/approvals/<id>/status`).
+   *
+   * The answer carries the status, the expiry and the approved row bound — never the
+   * statement text, so an approval id is not a way to read SQL back out of Vericto.
+   *
+   * The key needs `sql:read` **or** `proxy:evaluate`; the key that received the
+   * approval id in its own 403 already has the second.
+   *
+   * Rejects with `VerictoConfigError` for a request this workspace does not have or
+   * this key may not read (neither gets better by asking again), and with
+   * `VerictoUnavailableError` when the server could not be asked at all — not knowing
+   * what a person said is never the same as them having said no.
+   */
+  async approvalStatus(approvalId: string): Promise<ApprovalStatus> {
+    const id = typeof approvalId === 'string' ? approvalId.trim() : '';
+    if (!UUID_RE.test(id)) {
+      throw new VerictoConfigError(
+        `Not an approval id: ${JSON.stringify(approvalId)}. Use VerictoApprovalRequiredError.approvalId.`,
+      );
+    }
+    const path = `${APPROVALS_PATH}/${id}/status`;
+    let lastError = 'no attempt made';
+
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      if (attempt > 0) await sleep(this.#delay(attempt, undefined));
+      let response: ApiResponse;
+      try {
+        response = await this.#request(path, {
+          method: 'GET',
+          headers: { ...this.#headers(), 'X-API-Key': this.#apiKey },
+        });
+      } catch (err) {
+        lastError = `${errorName(err)} while calling ${this.apiUrl}`;
+        continue;
+      }
+      const { status, body } = response;
+      if (status === 200) {
+        const parsed = approvalStatusFromResponse(body, id);
+        if (!parsed) {
+          lastError = `HTTP 200 without a status from ${this.apiUrl}`;
+          continue;
+        }
+        return parsed;
+      }
+      if (status === 429 || RETRYABLE.has(status)) {
+        lastError = `HTTP ${status} from ${this.apiUrl}`;
+        continue;
+      }
+      if (status === 404) {
+        throw new VerictoConfigError(
+          `Vericto has no approval request ${id} in this workspace (it may belong to another one, or never existed).`,
+          { status: 404 },
+        );
+      }
+      const error = body.error && typeof body.error === 'object' ? (body.error as Record<string, unknown>) : {};
+      throw await this.#configError(
+        status,
+        typeof error.code === 'string' && error.code ? error.code : undefined,
+        typeof error.message === 'string' && error.message ? error.message : undefined,
+        '',
+      );
+    }
+    throw new VerictoUnavailableError(
+      `Vericto did not report the approval after ${this.maxRetries + 1} attempt(s): ${lastError}.`,
+    );
+  }
+
+  /**
+   * Poll until a person decides, the request expires, or `timeoutMs` runs out.
+   *
+   * Resolves with the first status that is no longer `pending` — approved, denied,
+   * expired or cancelled alike. **Approved is not permission**: read
+   * `status.runnable`, which is false in observe mode and false once a grant is spent.
+   * Retrying the statement is what actually runs it, and it is refused again unless
+   * `runnable` is true.
+   *
+   * There is no push channel: the control plane answers the retry that spends the
+   * approval, so waiting is polling by construction.
+   *
+   * Rejects with a plain `Error` named `TimeoutError` when nobody decides in time; the
+   * request stays open and the id can be waited on again.
+   */
+  async waitForApproval(approvalId: string, options: WaitForApprovalOptions = {}): Promise<ApprovalStatus> {
+    const timeoutMs = options.timeoutMs ?? 300_000;
+    const pollIntervalMs = options.pollIntervalMs ?? 5_000;
+    if (pollIntervalMs <= 0) {
+      throw new VerictoConfigError('pollIntervalMs must be greater than 0.');
+    }
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    for (;;) {
+      const status = await this.approvalStatus(approvalId);
+      if (!isPending(status)) return status;
+      // Never sleep past the deadline: a 5-minute wait must not become 5 minutes plus
+      // a poll interval, and a caller that asked for 1 second gets 1 second.
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        const err = new Error(
+          `Nobody decided approval ${approvalId} within ${timeoutMs}ms. ` +
+            'The request is still open; wait on it again or ask a person directly.',
+        );
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      await sleep(Math.min(pollIntervalMs, remaining));
+    }
   }
 
   /**
