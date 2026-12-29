@@ -45,6 +45,43 @@ export const blocked = (rule = 'VERICTO-010', fix: string | null = null): Reply 
     event_id: 'evt-blocked',
   },
 });
+export const APPROVAL_ID = '11111111-1111-4111-8111-111111111111';
+
+/** A block the Runtime API also opened an approval request for (design §2, trigger B). */
+export const blockedAwaitingApproval = (
+  options: { rule?: string; approvalId?: string; policyMode?: string; created?: boolean } = {},
+): Reply => {
+  const reply = blocked(options.rule ?? 'VERICTO-010');
+  (reply.body as Record<string, unknown>).approval = {
+    approval_id: options.approvalId ?? APPROVAL_ID,
+    policy_mode: options.policyMode ?? 'observe',
+    created: options.created ?? true,
+  };
+  return reply;
+};
+
+/** What `GET /api/v1/approvals/<id>/status` answers. */
+export const approvalStatus = (
+  status = 'pending',
+  options: { runnable?: boolean; approvalId?: string; [key: string]: unknown } = {},
+): Reply => {
+  const { runnable = false, approvalId = APPROVAL_ID, ...extra } = options;
+  return {
+    status: 200,
+    body: {
+      approval_id: approvalId,
+      status,
+      runnable,
+      approved_rows: null,
+      approved_bound: null,
+      expires_at: '2026-12-29T00:00:00.000Z',
+      grant_expires_at: null,
+      attempts_left: 3,
+      ...extra,
+    },
+  };
+};
+
 export const flagged = (rule = 'VERICTO-030'): Reply => ({
   status: 200,
   body: { decision: 'FLAGGED', rule_code: rule, severity: 'medium' },
@@ -66,6 +103,13 @@ export class FakeVericto {
   /** Replies served in order before the rules apply (retry tests). */
   readonly queue: Reply[] = [];
   configCalls = 0;
+  /**
+   * Replies for `GET /api/v1/approvals/<id>/status`, served in order. The last one
+   * repeats, so a test that only cares about the final decision lists one.
+   */
+  readonly approvalReplies: Reply[] = [];
+  /** Every approval id asked about, in order. */
+  readonly approvalCalls: string[] = [];
   readonly #rules: Rule[] = [];
   #server: Server | undefined;
   url = '';
@@ -94,6 +138,16 @@ export class FakeVericto {
         if (req.method === 'GET' && req.url === '/api/v1/meta/config') {
           this.configCalls++;
           send({ status: 200, body: { dialects: this.dialects.map((id) => ({ id, label: id })) } });
+          return;
+        }
+        const approval = req.method === 'GET' ? /^\/api\/v1\/approvals\/([^/]+)\/status$/.exec(req.url ?? '') : null;
+        if (approval) {
+          this.approvalCalls.push(approval[1]!);
+          if (this.approvalReplies.length === 0) {
+            send({ status: 404, body: { error: { code: 'NOT_FOUND', message: 'Approval request not found' } } });
+            return;
+          }
+          send(this.approvalReplies.length === 1 ? this.approvalReplies[0]! : this.approvalReplies.shift()!);
           return;
         }
         if (req.method === 'POST' && req.url === '/api/v1/proxy/query') {

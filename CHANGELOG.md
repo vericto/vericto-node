@@ -4,10 +4,43 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-28
+
+Statement approvals: when a block carries an approval request, the SDK says a person
+was asked rather than only that the statement was refused, and gives callers a way to
+wait for the decision. This release also carries the registry metadata and CLA
+workflow work prepared as 0.6.1, which never reached npm — 0.6.0 is still the
+published version, so there is no 0.6.1 to pin and nothing to migrate from.
 
 ### Added
 
+- **`VerictoApprovalRequiredError`**, which `enforce()` rejects with when the block
+  carries an approval request: somebody in the workspace was asked to approve that
+  exact statement. A **subclass of `VerictoBlockedError`**, so every
+  `instanceof VerictoBlockedError` written before approvals existed keeps matching it
+  and keeps being right — the statement did not run either way. Carries `approvalId`,
+  `policyMode` and `created`, and its message says the one thing that matters: wait for
+  the decision, do not rephrase the statement, because a rephrased statement is a
+  different statement and no approval covers it.
+- **`Verdict.approval`** (an `Approval`) and **`isAwaitingApproval(verdict)`**, for
+  callers that read verdicts instead of catching errors. Only ever set on a block: an
+  `approval` on an allowed verdict is the server contradicting itself, and the part that
+  sounds like permission is dropped.
+- **`RuntimeApiEvaluator.approvalStatus()` and `.waitForApproval()`**, with
+  `Vericto.approvalStatus()` / `Vericto.waitForApproval()` delegating to them.
+  `waitForApproval` resolves once a person decides, the request expires, or the timeout
+  runs out — there is no push channel, so waiting is polling by construction. It never
+  sleeps past its deadline, and a timeout rejects with an `Error` named `TimeoutError`
+  rather than reading as a decision.
+- **`ApprovalStatus`**, with `isPending()`, `isApproved()` and **`runnable`**.
+  `runnable` is the only field that answers "may the statement run now": approved is not
+  enough, because the workspace may be in observe mode and a grant may already be spent.
+  It is read strictly — anything but a literal `true` is not permission.
+- **`ApprovalAware`** and **`isApprovalAware()`**, the capability an evaluator declares
+  to answer about approvals. Offline mode does not: the local engine evaluates rules and
+  holds no workspace's approval requests, so the guard says so instead of failing on a
+  missing method.
+- **`APPROVALS_PATH`**, exported alongside `EVALUATE_PATH` and `CONFIG_PATH`.
 - **`.github/workflows/startup-failure-guard.yml`**: a daily scheduled job
   (`actions: read`) that fails when a workflow run in this repository ended in
   `startup_failure`. GitHub began blocking `pull_request_target` by default in
@@ -28,6 +61,13 @@ All notable changes to this package are documented here. The format follows
   `database-guardrails`, `ai-guardrails`, `security`, `sql`) are unchanged.
   Keywords are discovery metadata only: no export, type or runtime behaviour
   changes, and nothing a consumer imports or pins is affected.
+
+- **`VerictoCheckSqlTool.description`** no longer says "the Vericto SQL
+  firewall"; it reads "your Vericto database guardrails" (`src/langchain.ts`).
+  This string is the prompt a LangChain agent reads to decide when to call the
+  tool, so it is the one piece of the dropped framing that was still reaching a
+  model at runtime. The verdicts it documents (`ALLOWED`, `FLAGGED`,
+  `MONITORED`, `BLOCKED`), the tool `name` and its signature are unchanged.
 
 ### Fixed
 
@@ -479,6 +519,7 @@ the Vericto Runtime API (`POST /api/v1/proxy/query`).
   `guardDatabase()` rejects with `VerictoUnsupportedDialectError` until the server
   lists it.
 
+[0.7.0]: https://github.com/vericto/vericto-node/releases/tag/v0.7.0
 [0.6.0]: https://github.com/vericto/vericto-node/releases/tag/v0.6.0
 [0.5.0]: https://github.com/vericto/vericto-node/releases/tag/v0.5.0
 [0.4.1]: https://github.com/vericto/vericto-node/releases/tag/v0.4.1

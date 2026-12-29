@@ -18,6 +18,7 @@
  */
 export { KNOWN_DIALECTS, normalizeDialect } from './dialects.js';
 export {
+  VerictoApprovalRequiredError,
   VerictoBlockedError,
   VerictoConfigError,
   VerictoError,
@@ -25,7 +26,12 @@ export {
   VerictoUnavailableError,
   VerictoUnsupportedDialectError,
 } from './errors.js';
-export type { Evaluator } from './evaluator.js';
+export {
+  isApprovalAware,
+  type ApprovalAware,
+  type Evaluator,
+  type WaitForApprovalOptions,
+} from './evaluator.js';
 export { Vericto, type FailMode, type VerictoLogger, type VerictoOptions } from './guard.js';
 export {
   CLI_PACKAGE,
@@ -46,6 +52,7 @@ export {
   type PolicyContext,
 } from './policy-context.js';
 export {
+  APPROVALS_PATH,
   CONFIG_PATH,
   DEFAULT_API_URL,
   EVALUATE_PATH,
@@ -53,9 +60,15 @@ export {
   type RuntimeApiOptions,
 } from './runtime-api.js';
 export {
+  approvalStatusFromResponse,
+  isApproved,
+  isAwaitingApproval,
   isMasked,
+  isPending,
   sqlToExecute,
   verdictFromResponse,
+  type Approval,
+  type ApprovalStatus,
   type Decision,
   type Finding,
   type Verdict,

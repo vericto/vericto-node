@@ -40,7 +40,8 @@ dbt and Airflow) lives in [vericto-python](https://github.com/vericto/python-sdk
 - [Core API](#core-api): `Vericto`, `Verdict`, helpers, options
 - [What each decision does](#what-each-decision-does) · [Fail mode](#fail-mode) ·
   [Business policy context](#business-policy-context) ·
-  [Timeouts and retries](#timeouts-and-retries) · [Errors](#errors)
+  [Timeouts and retries](#timeouts-and-retries) · [Errors](#errors) ·
+  [Statement approvals](#statement-approvals)
 - Drivers: [snowflake-sdk](#snowflake-sdk) · [better-sqlite3](#better-sqlite3)
 - [Frameworks](#frameworks): the Vercel AI SDK, the OpenAI Agents SDK, Mastra and
   LangChain.js (official entry points), and tested patterns for Prisma, Drizzle, Knex,
@@ -240,7 +241,7 @@ which answers these two statements as the real CLI 2.1.0 does.)
 
 | Method | Resolves | Rejects with |
 |---|---|---|
-| `enforce(sql, dialect, options?)` | the `Verdict` (allowed, flagged, monitored, parse error, masked, or `UNEVALUATED` under fail-open) | `VerictoBlockedError` on `BLOCKED`; `VerictoUnavailableError` under `failMode: 'closed'`; `VerictoConfigError` |
+| `enforce(sql, dialect, options?)` | the `Verdict` (allowed, flagged, monitored, parse error, masked, or `UNEVALUATED` under fail-open) | `VerictoBlockedError` on `BLOCKED` (or `VerictoApprovalRequiredError`, its subclass); `VerictoUnavailableError` under `failMode: 'closed'`; `VerictoConfigError` |
 | `prepare(sql, dialect, options?)` | the SQL text to run (`sqlToExecute(verdict)`) | as `enforce` |
 | `enforceAll(statements, dialect, options?)` | one verdict per statement, in order; a block anywhere rejects before you run any of them | as `enforce` |
 | `check(sql, dialect, options?)` | the verdict, whatever it is (`BLOCKED` included; `UNEVALUATED` with the reason under fail-open): to ask, not to guard | `VerictoUnavailableError` under `failMode: 'closed'`; `VerictoConfigError` |
@@ -306,7 +307,7 @@ constants `DEFAULT_API_URL`, `EVALUATE_PATH`, `CONFIG_PATH`.
 | `FLAGGED` | Runs it, logs a warning, calls `onVerdict`. |
 | `MONITORED` | Runs it, logs at info, calls `onVerdict`. |
 | `PARSE_ERROR` (allowed) | The workspace's `parse_error_action` let it through: runs it and logs a warning. When the workspace blocks unparseable SQL, the server answers `BLOCKED` (rule `VERICTO-PARSE-ERROR`). |
-| `BLOCKED` | Rejects with `VerictoBlockedError` (`verdict`, `findings`, `suggestedFix`) **before** the driver is called. |
+| `BLOCKED` | Rejects with `VerictoBlockedError` (`verdict`, `findings`, `suggestedFix`) **before** the driver is called — `VerictoApprovalRequiredError` when a person was asked to approve it ([Statement approvals](#statement-approvals)). |
 | mask (`rewrittenQuery`) | Runs `rewrittenQuery` **instead of** your SQL: the sensitive columns come back masked. Never the original. |
 | no verdict | The [fail mode](#fail-mode) decides. |
 
@@ -480,12 +481,56 @@ All extend `VerictoError`.
 | Error | When | Fields |
 |---|---|---|
 | `VerictoBlockedError` | Vericto blocked the statement; it was not executed. | `verdict`, `findings`, `suggestedFix`, `sql` |
+| `VerictoApprovalRequiredError` | Extends `VerictoBlockedError`: blocked, **and** a person was asked to approve it. See [Statement approvals](#statement-approvals). | `approvalId`, `policyMode`, `created` |
 | `VerictoUnavailableError` | No verdict after the retries and `failMode: 'closed'` (from `check()`, `enforce()` and the wrappers alike). | `status`, `code` |
 | `VerictoQuotaExceededError` | Extends `VerictoUnavailableError`: monthly quota used (429 `QUOTA_EXCEEDED`). | `resetsAt`, `upgradeUrl` |
 | `VerictoConfigError` | Key, scope, database id, URL, timeout, request problem, or an invalid `context` / `endUser`; offline, a missing or too old CLI (`code` `CLI_NOT_FOUND`, `CLI_TOO_OLD`), offline with a key (`OFFLINE_CONFLICT`), a too large statement (`TOO_LARGE`); thrown in both fail modes. | `status`, `code` |
 | `VerictoUnsupportedDialectError` | Extends `VerictoConfigError`: the server does not evaluate that dialect. | `dialect`, `supported` |
 
 Error messages never contain the key or the SQL's bind values.
+
+## Statement approvals
+
+When your workspace has an approval policy covering the rules a statement broke, a
+block also opens an approval request: somebody is asked to approve **that exact
+statement**. `enforce()` then rejects with `VerictoApprovalRequiredError`, a subclass
+of `VerictoBlockedError` — so code written before approvals existed keeps catching it,
+and keeps being right, because the statement did not run either way.
+
+The one thing not to do is rephrase the statement. A rephrased statement is a different
+statement, so the approval a person is looking at would not cover it, and the retry
+opens a second request instead of joining the one already pending.
+
+<!-- docs-check: skip a fragment (sql is yours, and the wait needs a person) -->
+```ts
+import { Vericto, VerictoApprovalRequiredError } from '@vericto/sdk';
+
+const guard = new Vericto();
+let verdict;
+try {
+  verdict = await guard.enforce(sql, 'postgres');
+} catch (err) {
+  if (!(err instanceof VerictoApprovalRequiredError)) throw err;
+  const status = await guard.waitForApproval(err.approvalId, { timeoutMs: 300_000 });
+  if (!status.runnable) throw err; // denied, expired, or a workspace that only observes
+  verdict = await guard.enforce(sql, 'postgres'); // the same bytes, never rephrased
+}
+```
+
+`waitForApproval` resolves once a person decides, the request expires, or the timeout
+runs out (then an `Error` named `TimeoutError`; the request stays open). There is no
+push channel, so waiting is polling: `pollIntervalMs` defaults to 5000, and the wait
+never sleeps past its own deadline.
+
+`status.runnable` is the only field that answers "may it run now". Approved is not
+enough: a workspace in **observe mode** collects the evidence without releasing
+anything, and a grant can already be spent. `approvalStatus(approvalId)` reads the same
+answer once, without waiting.
+
+The key needs `sql:read` or `proxy:evaluate`; the key that received the approval id
+already has the second. Offline mode cannot wait on an approval — the local engine
+evaluates rules and holds no workspace's requests — and rejects with
+`VerictoConfigError` saying so.
 
 ## snowflake-sdk
 

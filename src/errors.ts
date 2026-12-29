@@ -101,3 +101,46 @@ export class VerictoBlockedError extends VerictoError {
     return this.verdict.suggestedFix;
   }
 }
+
+/**
+ * Vericto blocked the statement **and** asked a person to approve it.
+ *
+ * A subclass of {@link VerictoBlockedError} on purpose: the statement did not run, so
+ * every `instanceof VerictoBlockedError` written before approvals existed keeps
+ * matching it and keeps being right. Catch this one only when you want to wait for the
+ * decision.
+ *
+ * The one thing not to do is rephrase the statement. A rephrased statement is a
+ * different statement, so the approval a person is looking at would not cover it — and
+ * the retry opens a second request instead of joining the one already pending.
+ */
+export class VerictoApprovalRequiredError extends VerictoBlockedError {
+  /** The request a person was asked to decide. */
+  readonly approvalId: string;
+  /** `observe` (the statement stays blocked even if approved) or `enforce`. */
+  readonly policyMode: string;
+  /** False when this statement was already pending, i.e. this is a retry. */
+  readonly created: boolean;
+
+  constructor(verdict: Verdict, sql: string) {
+    super(verdict, sql);
+    const approval = verdict.approval;
+    if (!approval) {
+      throw new TypeError('VerictoApprovalRequiredError needs a verdict carrying an approval');
+    }
+    this.approvalId = approval.approvalId;
+    this.policyMode = approval.policyMode;
+    this.created = approval.created;
+    const asked = approval.created
+      ? 'A person has been asked to approve it'
+      : 'A person was already asked to approve it';
+    let note =
+      `. ${asked} (approval ${approval.approvalId}). Wait for the decision instead of ` +
+      'rephrasing the statement: a rephrased statement is a different statement and no ' +
+      'approval covers it.';
+    if (approval.policyMode !== 'enforce') {
+      note += ' This workspace is in observe mode, so the statement stays blocked even once approved.';
+    }
+    this.message += note;
+  }
+}
