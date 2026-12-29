@@ -44,8 +44,13 @@ jobs:
       - run: npm ci
       - run: npm run lint && npm run typecheck && npm test
       - run: npm run build && npm run smoke
+      # --loglevel verbose prints the OIDC token exchange with the registry
+      # (`npm verb oidc ...`), which is the only place npm says whether the
+      # package's trusted publisher authorized this workflow. Without it a
+      # missing or mismatched publisher is indistinguishable from any other
+      # unauthorized publish: both end as a bare `404 Not Found - PUT`.
       - name: Publish with provenance
-        run: npm publish --access public --provenance
+        run: npm publish --access public --provenance --loglevel verbose
 
   github-release:
     name: GitHub release
