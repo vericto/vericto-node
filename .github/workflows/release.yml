@@ -1,9 +1,18 @@
 # Publish to npm when a version tag (v0.2.1, ...) is pushed.
 #
-# npm trusted publishing (OIDC) with provenance: no npm token is stored. The trusted
-# publisher is configured on npmjs.com (package @vericto/sdk → Settings → Trusted
-# publishing): organization `vericto`, repository `vericto-node`, workflow
+# The trusted publisher is configured on npmjs.com (package @vericto/sdk → Settings →
+# Trusted publishing): organization `vericto`, repository `vericto-node`, workflow
 # `release.yml`, environment `npm`. The `npm` environment has a required reviewer.
+#
+# It is not what authenticates the publish today. This repository's OIDC subject is
+# the immutable form (`repo:vericto@<owner id>/vericto-node@<repo id>`, the default
+# for repositories created after 2026-07-15), and the registry's token exchange
+# answers `package not found` for it even though the publisher reads Valid —
+# npm/cli#9969. The same subject published 0.5.0 and 0.6.0 in November, so this is a
+# regression on npm's side, not a change here. Until the exchange accepts the
+# immutable subject again, the publish authenticates with a granular access token
+# from the `npm` environment and keeps provenance. Delete `NODE_AUTH_TOKEN` from the
+# publish step, and the secret from the environment, once #9969 is fixed.
 #
 # GitHub-hosted runner on purpose: npm provenance is generated only on cloud-hosted
 # runners.
@@ -50,7 +59,14 @@ jobs:
       # missing or mismatched publisher is indistinguishable from any other
       # unauthorized publish: both end as a bare `404 Not Found - PUT`.
       - name: Publish with provenance
-        run: npm publish --access public --provenance --loglevel verbose
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::error::NPM_TOKEN is not set on the npm environment. While npm/cli#9969 is open the trusted publisher cannot authenticate this repository's immutable OIDC subject, and without the token the publish ends as an opaque 404."
+            exit 1
+          fi
+          npm publish --access public --provenance --loglevel verbose
 
   github-release:
     name: GitHub release
