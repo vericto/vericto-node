@@ -4,7 +4,7 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [0.7.1] - 2026-12-29
+## [0.7.2] - 2026-12-29
 
 Statement approvals: when a block carries an approval request, the SDK says a person
 was asked rather than only that the statement was refused, and gives callers a way to
@@ -12,12 +12,15 @@ wait for the decision. This release also carries the registry metadata and CLA
 workflow work prepared as 0.6.1, which never reached npm — 0.6.0 is still the
 published version, so there is no 0.6.1 to pin and nothing to migrate from.
 
-The same content was tagged `v0.7.0`, whose publish was refused by the registry
-before any version was written: npm did not authorize the workflow's trusted
-publisher, so the `PUT` was answered `404` and nothing was published. Release tags
-are immutable here (`Protect-release-tags` blocks deletion and update on
-`refs/tags/v*.*.*`), so the retry is a new version rather than a moved tag. There
-is no 0.7.0 on npm and nothing to migrate from it either.
+The same content was tagged `v0.7.0` and `v0.7.1`, and neither reached npm: the
+registry refused the publish before writing any version, so 0.6.0 remained the
+published one throughout. The cause is npm/cli#9969 — this repository's OIDC subject
+is the immutable form that the registry's trusted-publishing token exchange answers
+with `package not found`, although the package's trusted publisher is configured and
+reads Valid, and although that same subject published 0.5.0 and 0.6.0 in November.
+Release tags here are immutable (`Protect-release-tags` blocks deletion and update on
+`refs/tags/v*.*.*`), so each retry is a new version rather than a moved tag. Nothing
+needs migrating from 0.7.0 or 0.7.1: they do not exist on npm.
 
 ### Added
 
@@ -526,7 +529,7 @@ the Vericto Runtime API (`POST /api/v1/proxy/query`).
   `guardDatabase()` rejects with `VerictoUnsupportedDialectError` until the server
   lists it.
 
-[0.7.1]: https://github.com/vericto/vericto-node/releases/tag/v0.7.1
+[0.7.2]: https://github.com/vericto/vericto-node/releases/tag/v0.7.2
 [0.6.0]: https://github.com/vericto/vericto-node/releases/tag/v0.6.0
 [0.5.0]: https://github.com/vericto/vericto-node/releases/tag/v0.5.0
 [0.4.1]: https://github.com/vericto/vericto-node/releases/tag/v0.4.1
